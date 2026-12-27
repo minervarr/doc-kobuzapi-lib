@@ -1,15 +1,15 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}\usepackage{lmodern}\usepackage[margin=2.2cm]{geometry}\usepackage{enumitem}\usepackage{fancyvrb}
 \newcommand{\code}[1]{\texttt{#1}}
-\title{KobuzapiLib --- Android (JNI) glue: copy-paste recipe}\author{Doc\_KobuzapiLib}\date{2026-12-26}
+\title{QobuzApi --- Android (JNI) glue: copy-paste recipe}\author{Doc\_QobuzApi}\date{2026-12-26}
 \begin{document}\maketitle
 \section{Why this is a recipe and not a repository}
-The Android layer of the library (the former \code{src\_android\_KobuzapiLib}, earlier \code{platform/android} inside \code{src\_KobuzapiLib}) is boilerplate: a JNI wrapper with no logic of its own and one Java class that loads it. By the author's decision a library's platform glue is documentation. This page is the complete recipe; a working Gradle project is \code{test\_KobuzapiLib/android\_example/} (same files, verbatim copies of what follows, plus the Gradle wrapper and \code{assets/cacert.pem}); the working copy of an application lives in that application's own Android repository. The old GitHub repository \code{src\_android\_KobuzapiLib} is left untouched and listed as a deletion candidate.
+The Android layer of the library (the former \code{src\_android\_KobuzapiLib}, earlier \code{platform/android} inside \code{src\_QobuzApi}) is boilerplate: a JNI wrapper with no logic of its own and one Java class that loads it. By the author's decision a library's platform glue is documentation. This page is the complete recipe; a working Gradle project is \code{test\_QobuzApi/android\_example/} (same files, verbatim copies of what follows, plus the Gradle wrapper and \code{assets/cacert.pem}); the working copy of an application lives in that application's own Android repository. The old GitHub repository \code{src\_android\_KobuzapiLib} is left untouched and listed as a deletion candidate.
 
 \section{What you must provide, in order}
 \begin{enumerate}[nosep]
-\item Add \code{src\_KobuzapiLib} to your project (submodule, folder named \code{src\_KobuzapiLib}). Its \code{CMakeLists.txt} is at the repository root (there is no \code{core/} any more) and it brings \code{src\_ArchiveEngine} (\code{arc\_util}, \code{arc\_net}, \code{arc\_tag}) from \code{third\_party/src\_ArchiveEngine}. On Android curl, mbedTLS, utfcpp and TagLib are cross-compiled automatically by \code{ExternalProject} on the first build (needs network).
-\item Native \code{CMakeLists.txt}: \code{add\_subdirectory(<path>/src\_KobuzapiLib)}, build a shared library named \code{kobuzapi} from \code{kobuzapi\_jni.cpp}, link \code{kobuzapi\_core} and \code{log}.
+\item Add \code{src\_QobuzApi} to your project (submodule, folder named \code{src\_QobuzApi}). Its \code{CMakeLists.txt} is at the repository root (there is no \code{core/} any more) and it brings \code{src\_ArchiveEngine} (\code{arc\_util}, \code{arc\_net}, \code{arc\_tag}) from \code{third\_party/src\_ArchiveEngine}. On Android curl, mbedTLS, utfcpp and TagLib are cross-compiled automatically by \code{ExternalProject} on the first build (needs network).
+\item Native \code{CMakeLists.txt}: \code{add\_subdirectory(<path>/src\_QobuzApi)}, build a shared library named \code{kobuzapi} from \code{kobuzapi\_jni.cpp}, link \code{kobuzapi\_core} and \code{log}.
 \item Java: class \code{io.nava.kobuzapi.Kobuzapi} (static native methods, \code{System.loadLibrary("kobuzapi")}). The JNI function names encode the package (\code{Java\_io\_nava\_kobuzapi\_Kobuzapi\_...}); if you change the package or class you must rename every JNI function.
 \item Ship a CA bundle: \code{assets/cacert.pem} (Mozilla bundle). At run time extract it once to app-private storage and pass its path as \code{caBundlePath} to \code{Kobuzapi.create}; libcurl cannot read the Android system store.
 \item Manifest: \code{INTERNET} permission. Gradle: \code{com.android.library}, namespace \code{io.nava.kobuzapi}, \code{minSdk 24}, ABIs \code{armeabi-v7a, arm64-v8a, x86\_64}, \code{-DANDROID\_STL=c++\_shared}, CMake 3.22.1; ProGuard rule \code{-keep class io.nava.kobuzapi.** \{ *; \}}.
@@ -17,15 +17,15 @@ The Android layer of the library (the former \code{src\_android\_KobuzapiLib}, e
 \end{enumerate}
 
 \section{Files}
-All files below are verbatim copies of \code{test\_KobuzapiLib/android\_example/}. The binary files (\code{gradle/wrapper/gradle-wrapper.jar}, \code{assets/cacert.pem}) are copied from there; \code{gradlew} is the standard Gradle wrapper script.
+All files below are verbatim copies of \code{test\_QobuzApi/android\_example/}. The binary files (\code{gradle/wrapper/gradle-wrapper.jar}, \code{assets/cacert.pem}) are copied from there; \code{gradlew} is the standard Gradle wrapper script.
 
 \subsection*{\code{CMakeLists.txt}}
 \begin{Verbatim}[fontsize=\scriptsize,breaklines=true]
 cmake_minimum_required(VERSION 3.22.1)
 project(kobuzapi_android LANGUAGES C CXX)
 
-# src_KobuzapiLib is a sibling repository of test_KobuzapiLib (in your own app: the submodule folder).
-set(KOBUZAPI_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src_KobuzapiLib)
+# src_QobuzApi is a sibling repository of test_QobuzApi (in your own app: the submodule folder).
+set(KOBUZAPI_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src_QobuzApi)
 
 add_subdirectory(${KOBUZAPI_SRC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/kobuzapi_core)
 

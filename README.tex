@@ -96,7 +96,7 @@
 \section{Kobuzapi++}\label{kobuzapi}
 
 \begin{quote}
-UPDATE 2026-12-26: layout refactored. See \texttt{ESTRUCTURA.tex} (old to new paths) and \texttt{ANDROID\_JNI\_RECIPE.tex} (the Android glue, formerly \texttt{platform/android}). The layout and build sections below still describe the old paths: \texttt{core/} is now the repository root, \texttt{engine/archive\_engine} is \texttt{third\_party/src\_ArchiveEngine}, \texttt{platform/android} is \texttt{test\_KobuzapiLib/android\_example}.
+UPDATE 2026-12-26: layout refactored. See \texttt{ESTRUCTURA.tex} (old to new paths) and \texttt{ANDROID\_JNI\_RECIPE.tex} (the Android glue, formerly \texttt{platform/android}). The layout and build sections below still describe the old paths: \texttt{core/} is now the repository root, \texttt{engine/archive\_engine} is \texttt{third\_party/src\_ArchiveEngine}, \texttt{platform/android} is \texttt{test\_QobuzApi/android\_example}.
 \end{quote}
 
 Android native port (C++17) of the \href{https://github.com/minervarr/kobuzapi}{kobuzapi} Rust
@@ -106,7 +106,7 @@ library --- a Qobuz music streaming API client with search, browse, authenticate
 \subsection{Layout}\label{layout}
 
 \begin{verbatim}
-(src_KobuzapiLib)
+(src_QobuzApi)
 core/                      portable C++ library
   core/                    errors, models, JSON, signing, credentials
   api/                     signed requests, throttling, QobuzApiService
@@ -146,7 +146,7 @@ Then build the AAR with Gradle from \texttt{platform/android/} (Android SDK + ND
 \end{Highlighting}
 \end{Shaded}
 
-SPLIT LAYOUT (2026-12-25): the code is in \texttt{src\_KobuzapiLib}, this documentation in \texttt{doc\_KobuzapiLib}, and the tests (desktop build of \texttt{core/} and 7 ctest tests) in \texttt{test\_KobuzapiLib}; keep the three side by side and clone \texttt{src\_KobuzapiLib} with \texttt{-\/-recurse-submodules}.
+SPLIT LAYOUT (2026-12-25): the code is in \texttt{src\_QobuzApi}, this documentation in \texttt{doc\_QobuzApi}, and the tests (desktop build of \texttt{core/} and 7 ctest tests) in \texttt{test\_QobuzApi}; keep the three side by side and clone \texttt{src\_QobuzApi} with \texttt{-\/-recurse-submodules}.
 
 The first native build downloads and cross-compiles mbedTLS, curl, TagLib and utfcpp via
 CMake \texttt{ExternalProject}; later builds are incremental.
