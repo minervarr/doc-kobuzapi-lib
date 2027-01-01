@@ -1,0 +1,596 @@
+\documentclass[11pt,a4paper]{book}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{underscore}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{hyperref}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{amssymb}
+\usepackage{fancyvrb}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,
+  pdftitle={QobuzApi manual},pdfauthor={Minervarr}}
+\newcommand{\code}[1]{\texttt{#1}}
+\title{\textbf{QobuzApi}\\
+  \large Portable C++17 Qobuz client library --- protocol 10.4.0.0,
+  downloads, metadata and Android JNI recipe}
+\author{Minervarr --- clean-room documentation}
+\date{2027-01-01}
+\begin{document}
+\frontmatter
+\maketitle
+\tableofcontents
+\mainmatter
+
+\chapter{Overview and repository layout}
+\label{chap:overview}
+
+\code{QobuzApi} is a portable C++17 library (namespace \code{kb}, CMake
+target \code{kobuzapi\_core}) that implements the Qobuz API protocol used by
+the official Qobuz Android application version 10.4.0.0 (versionCode
+26122209). It is the modernization of the older \code{kb::QobuzApiService}
+library: the public surface used by Streamer and the Android JNI example is
+preserved, while authentication, request signing, session handling, media
+descriptors, DASH downloads and metadata tagging now follow the current
+application generation.
+
+\section{Repositories}
+\begin{longtable}{@{}p{0.25\textwidth}p{0.68\textwidth}@{}}
+\toprule
+Folder & Contents \\
+\midrule
+\endhead
+\code{src\_QobuzApi} & Essential library only: code, \code{CMakeLists.txt},
+\code{LICENSE} and \code{ESSENCE.tex}. The repository root is the library.
+Bundles \code{third\_party/src\_ArchiveEngine} (\code{arc\_util},
+\code{arc\_net}, \code{arc\_tag}, \code{arc\_json}). \\
+\code{test\_QobuzApi} & Offline tests (11 CTest targets/tests), the developer
+live-validation tool, build scripts and the runnable Android JNI example
+\code{android\_example/}. \\
+\code{doc\_QobuzApi} & This single \LaTeX{} manual (documentation is
+\code{.tex} only; rendering is not required in the repository). \\
+\bottomrule
+\end{longtable}
+
+\section{Library directories}
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{core/}: errors and \code{Result<T>}, typed API models,
+        JSON model conversion, official credentials and \code{.env}
+        helpers, modern request signing. \code{core/proto/} holds the
+        internal portable protocol module (client, JSON DOM, crypto,
+        signing, models, streaming/DASH helpers) ported from the
+        QobuzAndroid core; its headers are private to the library.
+  \item \code{api/}: bounded libcurl transport
+        (\code{curl\_http.hh/.cc}), adapter to the internal protocol
+        transport, compatibility request helpers (\code{requests.hh/.cc})
+        and the public \code{QobuzApiService}.
+  \item \code{metadata/}: metadata extractor, performers parser, tag
+        embedder dispatcher, native MP4/M4A tagger and metadata field
+        configuration.
+  \item \code{download/}: modern DASH downloader, preview downloader and
+        album/playlist/artist orchestration.
+\end{itemize}
+
+\chapter{Public API}
+\label{chap:api}
+
+Include \code{<api/service.hh>}, \code{<download/download.hh>},
+\code{<metadata/config.hh>} and \code{<core/models.hh>}.
+
+\section{Construction and credentials}
+\begin{verbatim}
+#include <api/service.hh>
+kb::QobuzApiService::Config cfg;
+// Optional: cfg.app_id/app_secret/oauth_secret; empty means official
+// Qobuz Android 10.4.0.0 constants. cfg.ca_bundle_path is needed on Android.
+// cfg.env_path optionally loads/persists QOBUZ_APP_ID/QOBUZ_APP_SECRET.
+auto built = kb::QobuzApiService::with_credentials(cfg);
+if (!built.ok()) { /* built.error().message */ }
+auto svc = built.take();
+\end{verbatim}
+\code{with\_credentials()} fills empty credential fields with the official
+values. \code{create()} additionally reads \code{cfg.env\_path} when present.
+No web-player scraping is performed. A stale configured secret is healed to
+the official pair on a signature rejection and reported to the configured
+\code{set\_credentials\_listener} callback (and persisted to
+\code{env\_path} when set).
+
+\section{Authentication and token state}
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{login(email, password)} performs signed GET
+        \code{oauth2/login} with the MD5-hex password and returns
+        \code{(access\_token, user\_id)}. OAuth tokens (access, refresh,
+        expiry) and the user profile are retained internally.
+  \item \code{login\_with\_token(user\_id, token)} validates a stored access
+        token with \code{user/get}, checks the user id when provided and
+        returns the account country code. If the token equals the current
+        access token its refresh token is preserved.
+  \item \code{authenticate\_with\_getter(get\_env)} accepts
+        \code{QOBUZ\_USER\_ID/QOBUZ\_USER\_AUTH\_TOKEN} or
+        \code{QOBUZ\_EMAIL/QOBUZ\_USERNAME + QOBUZ\_PASSWORD}.
+  \item \code{tokens()}, \code{set\_tokens(OAuthTokens)},
+        \code{refresh\_tokens()}, \code{get\_user()}, \code{set\_auth\_token()},
+        \code{require\_auth\_token()} and \code{is\_authenticated()} expose
+        modern token/session state. Access tokens are refreshed reactively
+        on expiry/user-auth errors when a refresh token is available.
+  \item \code{start\_session()}, \code{clear\_session()} and automatic
+        session acquisition are internal to \code{file/url} and also exposed
+        for diagnostics.
+\end{itemize}
+
+\section{Catalog, account and favorites}
+All methods return \code{Result<T>}; models live in \code{core/models.hh}
+and keep the historical optional-field style plus modern additions
+(\code{description}, \code{goodies}, track availability/date fields,
+\code{User} country/language/login fields, extended \code{FileUrl}).
+\begin{itemize}[leftmargin=1.5em]
+  \item Search: \code{search\_catalog()} (current \code{catalog/search}
+        endpoint), \code{search\_albums()}, \code{search\_artists()},
+        \code{search\_tracks()}, \code{search\_playlists()} (pagination
+        optional limit/offset; default 10/0).
+  \item Browse: \code{get\_album(id, extra)} (including \code{track\_ids},
+        \code{description}, \code{goodies}), \code{get\_artist(id, extra)}
+        (\code{artist/get}), \code{get\_artist\_page(artist\_id)} (raw
+        \code{artist/page} JSON), \code{get\_track(id)},
+        \code{get\_playlist(id, extra)} (tracks paginated automatically when
+        needed), \code{get\_release\_list(artist\_id, limit, offset)}.
+  \item Favorites: \code{add\_user\_favorites(ids, item\_type)} and
+        \code{delete\_user\_favorites(ids, item\_type)} issue current GET
+        \code{favorite/create} / \code{favorite/delete} queries using
+        \code{album\_ids}, \code{track\_ids}, \code{artist\_ids},
+        \code{label\_ids} or \code{award\_ids}; \code{item\_type} accepts
+        singular or plural names. \code{get\_user\_favorites(type, limit,
+        offset)} and \code{get\_user\_favorite\_ids()} cover
+        \code{favorite/getUserFavorites} and
+        \code{favorite/getUserFavoriteIds}. The id response has plural
+        arrays; string album ids are preserved in
+        \code{UserFavorites::album\_id\_strings} (numeric ones also in
+        \code{album\_ids}).
+\end{itemize}
+
+\section{Media, lyrics and booklets}
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{get\_media\_file(track\_id, format\_id, intent)} returns
+        \code{MediaFileResult}: \code{FullMediaFile},
+        \code{PreviewMediaResult} or \code{UnknownMediaFile}. Full
+        descriptors include the decrypted AES media key, codec/MIME,
+        sample rate/bit depth/channels, segment count and URL template.
+        \code{get\_full\_media\_file()} narrows to full descriptors.
+  \item \code{get\_track\_file\_url(track\_id, format\_id)} keeps the old
+        return type: preview responses fill \code{url}; full descriptors
+        fill the extended \code{FileUrl} fields
+        (\code{file\_type=full}, \code{url\_template},
+        \code{segments\_count}, \code{secret\_key\_hex}, \code{blob}, ...).
+  \item \code{get\_lyrics\_url(track\_id, language)} calls signed
+        \code{track/lyricsUrl}. \code{fetch\_lyrics(track\_id, language,
+        country, language)} also performs the plain GET of the returned
+        lyrics URL, parses plain/lsync/wsync lines and words, publishers and
+        selects a document according to the account country/language.
+  \item \code{download\_booklet(album, goody\_id, prefer\_original\_url)} and
+        \code{download\_album\_booklet(album\_id, ...)} choose a goody URL,
+        download it over HTTPS and require a \code{\%PDF-} signature,
+        returning \code{BookletDownload}.
+  \item \code{cdn\_get(url)} is the bounded HTTPS GET used internally for
+        segments, covers and booklets.
+\end{itemize}
+
+\section{Downloads}
+See Chapter~\ref{chap:downloads}. Public functions keep the historic
+signatures:
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{download\_track(service, track\_id, format\_id, output\_dir, options)}
+  \item \code{download\_album(service, album\_id, format\_id, output\_dir, options)}
+  \item \code{download\_playlist(service, playlist\_id, format\_id, output\_dir, options)}
+  \item \code{download\_artist(service, artist\_id, format\_id, output\_dir, options)}
+\end{itemize}
+\code{DownloadOptions} controls metadata config, track concurrency (default
+8, clamped), per-track segment concurrency (default 2, clamped 1--8),
+cancellation via \code{const std::atomic<bool>*}, progress callback, and
+whether preview-only tracks may download a preview (default false).
+
+\section{Errors}
+\code{core/errors.hh} defines \code{ErrorCode} values used by Streamer and
+callers: \code{Authentication}, \code{Http}, \code{Io},
+\code{ApiErrorResponse}, \code{ApiResponseParse}, \code{Initialization},
+\code{Credentials}, \code{Download}, \code{Metadata},
+\code{ResourceNotFound}, \code{RateLimit}, \code{InvalidParameter},
+\code{UnexpectedApiResponse}, \code{Canceled}, plus \code{Crypto} and
+\code{UnsupportedMedia}. HTTP 401/403 and API auth failures carry
+\code{api\_code=401/403} so existing account-failover logic keeps working.
+Transport failures set \code{retryable\_network=true} for transient curl
+errors.
+
+\chapter{Protocol: signing, OAuth and sessions}
+\label{chap:protocol}
+
+\section{Official application configuration (10.4.0.0)}
+\begin{longtable}{@{}p{0.28\textwidth}p{0.64\textwidth}@{}}
+\toprule
+Constant & Value \\
+\midrule
+\endhead
+App id & \code{312369995} \\
+App secret & \code{e79f8b9be485692b0e5f9dd895826368} \\
+OAuth secret & \code{828193befd12dc579e9cc1d402d3be1e} \\
+Base URL & \code{https://www.qobuz.com/api.json/0.2} \\
+App version & \code{10.4.0.0} \\
+UA suffix & \code{QobuzMobileAndroid/10.4.0.0-b26122209} \\
+\bottomrule
+\end{longtable}
+Every API request sends \code{X-Device-Platform: android},
+\code{X-Device-Model: Android}, \code{X-App-Version: 10.4.0.0} and the
+User-Agent above. Signed requests also send \code{Authorization: Bearer
+<access\_token>} when logged in; \code{file/url} additionally sends
+\code{X-Session-Id}. \code{app\_id} is always in the query and is never part
+of the signature.
+
+\section{Request signing}
+The canonical string is:
+\begin{enumerate}[leftmargin=1.8em]
+  \item decoded endpoint path without leading slash or separators
+        (\code{track/lyricsUrl} $\rightarrow$ \code{tracklyricsUrl}); path
+        percent escapes are decoded (\code{+} is literal in paths);
+  \item all decoded query \code{name+value} pairs (duplicate query names are
+        deduplicated keeping the first value); for POST, decoded form
+        \code{name+value} entries are added too;
+  \item the entries are sorted as strings and concatenated without
+        separators;
+  \item append the decimal Unix epoch timestamp and the app secret without
+        separators;
+  \item MD5 of the UTF-8 bytes, lowercase 32-character hex.
+\end{enumerate}
+The request then adds \code{app\_id}, \code{request\_ts} and
+\code{request\_sig} to the query. Strong-authenticated endpoints used here:
+\code{oauth2/login}, \code{session/start}, \code{file/url},
+\code{track/lyricsUrl}. Catalog/search/favorites/user calls carry the Bearer
+token and app id; login/refresh failures map to typed errors.
+
+\section{Login, refresh and session flow}
+\begin{enumerate}[leftmargin=1.8em]
+  \item \code{oauth2/login} is a signed GET with \code{username} and
+        \code{password=md5\_hex(password)}. Response \code{oauth2} contains
+        \code{access\_token}, \code{refresh\_token}, \code{token\_type},
+        \code{expires\_in}; \code{user} carries id/country/language.
+  \item \code{oauth2/token} is an unsigned form POST with
+        \code{client\_id=app\_id}, \code{client\_secret=oauth\_secret},
+        \code{refresh\_token}, \code{grant\_type=refresh\_token}. Access
+        token expiry or user-auth rejection triggers one refresh and retry.
+  \item \code{session/start} is a signed form POST (\code{profile=qbz-1})
+        requiring Bearer; the response provides \code{session\_id},
+        \code{profile}, \code{infos} and \code{expires\_at}. A cached session
+        is reused until 30 seconds before expiry.
+  \item \code{infos} is \code{<base64url salt>.<base64url info>}.
+        \code{session\_key = HKDF-SHA256(salt, IKM=hex(app\_secret),
+        info, 16)}. It decrypts the full-media \code{key}:
+        \code{<id>.<base64url ciphertext>.<base64url iv>} with AES-CBC/PKCS7
+        using the session key and a zero-padded 16-byte IV; the plaintext is
+        the raw segment AES key (hex string is exposed for diagnostics).
+  \item \code{file/url} is a signed GET with the active
+        \code{X-Session-Id}. Session-auth rejection clears the session and
+        retries up to three times (four attempts total).
+\end{enumerate}
+
+\section{Bounded HTTP transport}
+The service's protocol and CDN helpers use \code{kb::CurlHttpClient}
+(\code{api/curl\_http.cc}): HTTPS-only requests and redirects, maximum 5
+redirects, 10\,s connect timeout, 60\,s API / 300\,s CDN total timeout,
+32\,MiB API / 64\,MiB CDN response cap, optional CA bundle and a per-client
+shared DNS/TLS/connection cache. Header names/values are validated against
+control characters. The historical \code{arc::HttpClient} facade
+(\code{http\_client()}, \code{cdn\_client()}) remains for source
+compatibility with Streamer's raw extras and direct file helpers.
+
+\chapter{Streaming, downloads and metadata}
+\label{chap:downloads}
+
+\section{Modern file/url descriptors}
+\code{file/url} returns \code{file\_type}: \code{full}, \code{preview} or an
+unknown type.
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{full}: \code{format\_id}, \code{bits\_depth},
+        \code{sampling\_rate}, \code{n\_channels}, \code{duration},
+        \code{mime\_type} (for example \code{audio/mp4; codecs="flac"}),
+        \code{url\_template} containing \code{\$SEGMENT\$},
+        \code{n\_segments}, and the encrypted \code{key}. Segment 0 is a
+        plain init segment; segments 1..n are encrypted media segments.
+        Requesting format 27 can return a lower actual format if the track is
+        not available at that resolution (for example actual 7 at 24/44.1).
+  \item \textbf{preview}: a list of direct preview URLs; the highest
+        \code{format\_id <= requested} is selected. Preview URLs are plain
+        files (usually MP3) and are not encrypted with DASH frames.
+  \item \textbf{unknown}: returned as \code{UnknownMediaFile}.
+\end{itemize}
+
+\section{DASH segment format and decryption}
+Media segments (indices 1..n) are parsed and decrypted before assembly:
+\begin{itemize}[leftmargin=1.5em]
+  \item leading big-endian u32 atom size must be 24;
+  \item metadata box size at offset 24 is in [36, 262144], must fit the
+        segment; type at 28, UUID at 32--47, flags at 48--50, version at 51,
+        raw frame offset at 52 (audio offset = value + 24), vector size at
+        56 must be 8, 24-bit frame count at 57--59;
+  \item each 16-byte frame descriptor has length (u32, 1..8388608), sample
+        count (u16), encrypted flag (u16) and 8-byte IV; frame payloads start
+        at the audio offset and are contiguous;
+  \item encrypted frames are decrypted in place with AES-CTR using the
+        decrypted media key and the 16-byte IV = frame IV (8 bytes) followed
+        by 8 zero bytes; unencrypted frames are left untouched.
+\end{itemize}
+The init segment must consist of complete MP4 boxes and contain a top-level
+\code{moov} box. Both checks are implemented in \code{core/proto} and covered
+by offline tests.
+
+\section{Full track download}
+For a full descriptor \code{download\_track()}:
+\begin{enumerate}[leftmargin=1.8em]
+  \item fetches and validates segment 0;
+  \item fetches segments 1..n with retries and bounded per-track
+        \code{segment\_concurrency} (default 2), decrypting each in memory;
+  \item writes init + decrypted segments in order to
+        \code{.../\{album\_id\}/\{track\_id\}.\{requested\_format\}.m4a} via a
+        temporary \code{.part} file and renames atomically on success;
+  \item cancellation stops work and removes the temporary file; missing
+        final files are complete modern downloads and are reused on repeat
+        calls;
+  \item metadata embedding (if enabled) runs after the audio file is final.
+\end{enumerate}
+Modern full downloads are fragmented MP4 (FLAC-in-MP4 or MP3-in-MP4); the
+downloaded file decodes directly as audio and carries attached cover art in
+players that support MP4 metadata.
+
+\section{Preview download}
+For a preview descriptor, the direct URL is fetched into \code{path.part}
+with Range resume. A request starting from an existing partial file treats
+HTTP 416 as ``already complete'' and renames it; otherwise the downloader
+retries transient network failures. Preview-only tracks are rejected by
+default unless \code{DownloadOptions::allow\_preview=true}.
+
+\section{Album, playlist and artist orchestration}
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{download\_album()} fetches \code{album/get} with
+        \code{extra=track\_ids}, creates
+        \code{output\_dir/album\_id/}, downloads tracks with bounded
+        concurrency, tolerates individual track failures (fails only if all
+        fail), then embeds metadata in a second pass (one album cover fetch
+        shared by all tracks).
+  \item \code{download\_playlist()} fetches playlist tracks (paginated as
+        needed) and calls \code{download\_track()} so tracks are stored once
+        under their own album id.
+  \item \code{download\_artist()} fetches up to 50 releases and downloads
+        albums two at a time.
+\end{itemize}
+File names are ID-addressed: albums are directories named by album id,
+tracks are \code{\{track\_id\}.\{format\_id\}.m4a}. Titles never reach paths.
+
+\section{Metadata extraction and tagging}
+\code{extract\_comprehensive\_metadata()} builds title/version, album/version,
+performers, album artists, composer, genre, release dates, label, copyright,
+ISRC, UPC, product URL, track/disc numbers, parental warning, release type
+and cover URL. \code{MetadataConfig} toggles individual fields; default is
+everything except \code{Comment}. The embedder sniffs the container:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{FLAC}: \code{arc\_tag} writes Vorbis comments and PICTURE;
+        album artist uses the conductor/main-artist rule and custom
+        INVOLVEDPEOPLE/ORGANIZATION/UPC/URL/PRODUCER keys are included.
+  \item \textbf{MP3}: \code{arc\_tag} writes ID3v2.4 frames (TIT2, TPE1,
+        TALB, TPE2, TCOM, TCON, TCOP, TSRC, TPUB, TMED, TDRC/TDRL, TXXX for
+        custom keys, APIC cover).
+  \item \textbf{MP4/M4A}: native writer \code{metadata/mp4\_tag.cc} rewrites
+        the \code{moov} box, removes old \code{udta}, and inserts
+        \code{moov/udta/meta/hdlr+ilst}. Standard atoms: \code{©nam} title,
+        \code{©ART} artist, \code{aART} album artist, \code{©wrt} composer,
+        \code{©alb} album, \code{©day} date, \code{©gen} genre, \code{cprt}
+        copyright, \code{©cmt} comment, \code{©pub} publisher,
+        \code{trkn}/\code{disk} track/disc pairs, \code{covr} cover art,
+        \code{rtng} advisory; other fields become free-form
+        \code{----:com.apple.iTunes:<KEY>} atoms (ISRC, LABEL, ORGANIZATION,
+        UPC, URL, MEDIA, INVOLVEDPEOPLE, PRODUCER, ITUNESADVISORY). Tail
+        atoms are copied unchanged; absolute \code{stco}/\code{co64} chunk
+        offsets are adjusted when the moov size changes.
+\end{itemize}
+Cover art MIME is detected from the bytes (JPEG/PNG). Existing tags are
+replaced; audio bytes are never re-encoded.
+
+\chapter{Building, testing and validation}
+\label{chap:testing}
+
+\section{Desktop build}
+Requirements: CMake 3.22+, a C++17 compiler, Ninja (recommended), system
+libcurl development package, and the \code{third\_party/src\_ArchiveEngine}
+submodule populated.
+\begin{verbatim}
+git submodule update --init --recursive   # inside src_QobuzApi
+cmake -S test_QobuzApi -B /tmp/qobuzapi-build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/qobuzapi-build -j
+ctest --test-dir /tmp/qobuzapi-build --output-on-failure
+\end{verbatim}
+Other consumers can include \code{src\_QobuzApi} directly with
+\code{add\_subdirectory()}; define \code{CURL::libcurl} beforehand when not
+using CMake's \code{find\_package(CURL)}.
+
+\section{Offline tests}
+\code{test\_QobuzApi} builds and runs 11 CTest tests:
+\begin{itemize}[leftmargin=1.5em]
+  \item library build and self-contained public-header compilation;
+  \item modern request signing vectors (GET, POST form, duplicate query,
+        path percent decoding, percent encoding, HTTPS URL validation);
+  \item performers/composer parsing;
+  \item errors and metadata configuration;
+  \item JSON model parsing (flexible names/ids, Album description/goodies,
+        modern Track/User/FileUrl fields, UserFavorites ids vs object
+        responses, full media segment URL);
+  \item \code{.env} credentials parsing/saving and official constants;
+  \item protocol crypto (MD5, SHA-256, HMAC-SHA256, HKDF RFC 5869, Base64URL,
+        hex, AES-CBC/CTR known vectors and rejection paths);
+  \item streaming (session-key vector, AES-CBC media-key decryption including
+        short-IV padding, synthetic segment frame decryption, malformed
+        metadata, init validation);
+  \item auth/service state (official defaults, env loading, token state,
+        credential listener + persistence, bounded HTTP parameter checks,
+        cancellation, partial detection);
+  \item MP4 tagging (atom preservation, ilst values, cover art, free-form
+        keys, trkn/disk binary payload, stco adjustment, re-embed safe),
+        FLAC Vorbis comments and MP3 ID3v2.4 dispatch, metadata extractor
+        and cover URL upgrade.
+\end{itemize}
+
+\section{Live validation}
+The developer tool \code{test\_QobuzApi/tools/live\_validate.cpp} (target
+\code{qobuzapi\_live\_validate}) uses real credentials supplied at runtime;
+never commit the credentials file and never print passwords or tokens.
+\begin{verbatim}
+ctest --test-dir /tmp/qobuzapi-build --output-on-failure
+# no downloads: auth, refresh, all search endpoints, album/artist/page,
+# playlist pagination, favorites, booklet PDF, lyrics
+/tmp/qobuzapi-build/qobuzapi_live_validate \
+  --credentials /path/to/.credentials --out /tmp/qobuz-live --no-download
+# downloads plus optional full album download at format 5/6/7/27
+/tmp/qobuzapi-build/qobuzapi_live_validate \
+  --credentials /path/to/.credentials --out /tmp/qobuz-live \
+  [--album 5 --album-id ALBUM_ID]
+\end{verbatim}
+Validation on 2027-01-01 with a Qobuz Studio account:
+\begin{itemize}[leftmargin=1.5em]
+  \item login, token verification, token refresh, all catalog/search
+        endpoints, album description/booklet (3.5\,MB PDF), artist
+        get/page, playlist tracks, favorite ids/favorites;
+  \item lyrics (for a mainstream track: 133 lines, selected document and
+        copyright);
+  \item full downloads for formats 5, 6, 7 and 27 (including MP3-in-MP4,
+        16-bit FLAC, 24-bit 44.1/88.2\,kHz FLAC and a classical album),
+        with concurrent album download (4 tracks) and metadata verification
+        using \code{ffprobe} and decode checks (\code{ffmpeg -f null -});
+  \item failed credential/signature paths and stale-secret healing are
+        covered by the offline auth tests and a manual wrong-secret probe.
+\end{itemize}
+Real credentials remain the user's responsibility; the repository and build
+outputs contain no credentials.
+
+\chapter{Android JNI recipe}
+\label{chap:android}
+
+The Android glue is documentation plus a working developer copy in
+\code{test\_QobuzApi/android\_example/}. Copy the following into an
+application's Android repository; never add platform glue to
+\code{src\_QobuzApi}.
+
+\section{Prerequisites}
+Android SDK (compileSdk 36), NDK 30.0.16248370 (or the project's installed
+NDK), CMake 3.22.1, Gradle 9.5.0, and AGP 9.2.0 (cached/available).
+\code{src\_ArchiveEngine}'s \code{arc\_net} has no system curl; Android
+cross-compiles static curl and mbedTLS via the recipe
+\code{ArcAndroidCurl.cmake} (copied from
+\code{ArchiveEngine/test\_ArchiveEngine/android\_example/cmake/}). Include it
+\emph{before} adding \code{src\_QobuzApi}.
+
+\section{Native CMakeLists.txt}
+\begin{verbatim}
+cmake_minimum_required(VERSION 3.22.1)
+project(kobuzapi_android LANGUAGES C CXX)
+set(KOBUZAPI_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../src_QobuzApi)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArcAndroidCurl.cmake)
+add_subdirectory(${KOBUZAPI_SRC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/kobuzapi_core)
+find_library(log-lib log)
+find_package(Threads REQUIRED)
+add_library(kobuzapi SHARED kobuzapi_jni.cpp)
+target_link_libraries(kobuzapi kobuzapi_core Threads::Threads ${log-lib})
+# Release LTO/visibility flags are optional; see android_example/CMakeLists.txt.
+\end{verbatim}
+
+\section{Gradle module}
+Use \code{com.android.library}, namespace \code{io.nava.kobuzapi},
+compileSdk 36, ndkVersion 30.0.16248370, minSdk 24, abiFilters
+\code{armeabi-v7a, arm64-v8a, x86_64}, CMake arguments
+\code{-DANDROID_STL=c++_shared}, CMake version 3.22.1, sourceCompatibility /
+targetCompatibility Java 11 and consumer ProGuard rule
+\code{-keep class io.nava.kobuzapi.** \{ *; \}}. The working
+\code{kobuzapi/build.gradle} and \code{settings.gradle} are in the example.
+
+\section{Java class and JNI contract}
+\code{io.nava.kobuzapi.Kobuzapi} is a final class with static native
+methods loading \code{kobuzapi}:
+\begin{itemize}[leftmargin=1.5em]
+  \item \code{create(appId, appSecret, caBundlePath, envPath)} returns a
+        \code{long} handle (0 on failure); empty app credentials load
+        \code{envPath} or fall back to the official values;
+  \item \code{destroy(handle)}; \code{version()}; \code{getLastError()}
+        (thread-local error message);
+  \item \code{login(email, password)} returns the OAuth access token (or
+        null); \code{loginWithToken(userId, token)} returns the country code;
+        \code{refreshTokens(handle)} returns a new access token;
+        \code{setAuthToken(handle, token)}; \code{isAuthenticated(handle)};
+  \item \code{apiGet(handle, endpoint, keys, values)} performs a signed GET
+        and returns raw JSON; \code{getTrackFileUrl(handle, trackId,
+        formatId)} returns the current media descriptor JSON (full/preview,
+        template, segment count, media key hex, etc.);
+  \item blocking \code{downloadTrack}, \code{downloadAlbum},
+        \code{downloadPlaylist}, \code{downloadArtist} return path(s) or
+        null; \code{cancelDownloads} / \code{resetCancel} are thread-safe;
+        \code{getProgress} returns \code{\{trackId, downloaded, total\}};
+        \code{setRequestsPerMinute} sets the global API throttle.
+\end{itemize}
+The complete verbatim JNI bridge is
+\code{test\_QobuzApi/android\_example/kobuzapi\_jni.cpp}; it converts every
+failure to null/false/0 plus \code{getLastError()} and never lets a C++
+exception cross into Java. The Java source is
+\code{test\_QobuzApi/android\_example/kobuzapi/src/main/java/io/nava/kobuzapi/Kobuzapi.java}.
+
+\section{CA bundle, permissions and storage}
+Add \code{<uses-permission android:name="android.permission.INTERNET" />} and
+ship \code{cacert.pem} (the example has the Mozilla bundle under
+\code{kobuzapi/src/main/assets/cacert.pem}). At startup extract it once to
+app-private storage and pass its absolute path as \code{caBundlePath};
+libcurl cannot read Android's system trust store. Downloads land in
+app-private storage; hand finished files to MediaStore on Android 10+ if
+they must appear in a shared music library. Keep tokens in secure storage
+(Android Keystore-backed) and never persist passwords.
+
+\section{Build}
+From \code{test\_QobuzApi/android\_example} with the Android environment
+loaded:
+\begin{verbatim}
+source /home/nerio/Android/Sdk/env.sh
+./gradlew --no-daemon :kobuzapi:assembleRelease
+# -> kobuzapi/build/outputs/aar/kobuzapi-release.aar
+\end{verbatim}
+The library AAR is not APK-signed; a consuming application signs its own
+release APK with its configured keystore (for example Streamer's
+\code{keystore.properties}, kept outside version control). The first native
+configure downloads and builds mbedTLS and curl per ABI; later builds are
+incremental. The release AAR was built successfully for arm64-v8a,
+armeabi-v7a and x86_64 on 2027-01-01.
+
+\chapter{Decisions and limitations}
+\label{chap:limits}
+
+\begin{itemize}[leftmargin=1.5em]
+  \item Full modern downloads are fragmented MP4 (\code{.m4a}) because the
+        current \code{file/url} endpoint serves encrypted DASH MP4 for every
+        quality, including FLAC-in-MP4 and MP3-in-MP4. The native MP4 writer
+        preserves audio bytes and adds standard/free-form tags.
+  \item Preview-only tracks are not silently substituted for full downloads;
+        pass \code{allow\_preview=true} explicitly when a preview is wanted.
+  \item Segment progress reports bytes with \code{total=0} until completion
+        (DASH segments do not expose a whole-track Content-Length before
+        fetching); the final callback reports \code{total=total}.
+  \item Token persistence beyond the in-memory client is the host's job
+        (\code{tokens()}/\code{set\_tokens()}); the legacy
+        \code{login\_with\_token()} path only has an access token, so hosts
+        that need long-term offline refresh should persist
+        \code{OAuthTokens}.
+  \item The compatibility \code{http\_client()} / \code{cdn\_client()}
+        facade still exposes \code{arc::HttpClient} for existing consumers;
+        built-in protocol, CDN, cover, booklet and segment paths use the
+        bounded \code{CurlHttpClient}.
+  \item Protocol evidence originates from the clean-room QobuzAndroid
+        analysis of \code{com.qobuz.music} 10.4.0.0; live validation on
+        2027-01-01 confirmed login/refresh/session, catalog, lyrics, booklet
+        download, DASH decryption and MP4 tagging with real tracks.
+\end{itemize}
+
+\end{document}
