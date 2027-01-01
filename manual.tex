@@ -49,7 +49,7 @@ Folder & Contents \\
 \code{LICENSE} and \code{ESSENCE.tex}. The repository root is the library.
 Bundles \code{third\_party/src\_ArchiveEngine} (\code{arc\_util},
 \code{arc\_net}, \code{arc\_tag}, \code{arc\_json}). \\
-\code{test\_QobuzApi} & Offline tests (11 CTest targets/tests), the developer
+\code{test\_QobuzApi} & Offline tests (12 CTest targets/tests), the developer
 live-validation tool, build scripts and the runnable Android JNI example
 \code{android\_example/}. \\
 \code{doc\_QobuzApi} & This single \LaTeX{} manual (documentation is
@@ -89,6 +89,10 @@ kb::QobuzApiService::Config cfg;
 // Optional: cfg.app_id/app_secret/oauth_secret; empty means official
 // Qobuz Android 10.4.0.0 constants. cfg.ca_bundle_path is needed on Android.
 // cfg.env_path optionally loads/persists QOBUZ_APP_ID/QOBUZ_APP_SECRET.
+// Optional device fidelity fields (defaults match the protocol):
+// cfg.device_platform = "android"; cfg.device_model = "Pixel 9";
+// cfg.device_os_version = "15"; cfg.device_manufacturer_id = "<uuid>";
+// cfg.user_agent_prefix = "Dalvik/2.1.0 (Linux; U; Android 15; Pixel 9)";
 auto built = kb::QobuzApiService::with_credentials(cfg);
 if (!built.ok()) { /* built.error().message */ }
 auto svc = built.take();
@@ -120,7 +124,10 @@ the official pair on a signature rejection and reported to the configured
         on expiry/user-auth errors when a refresh token is available.
   \item \code{start\_session()}, \code{clear\_session()} and automatic
         session acquisition are internal to \code{file/url} and also exposed
-        for diagnostics.
+        for diagnostics. \code{session/start} runs inside the same reactive
+        refresh-and-retry path as other Bearer endpoints, matching the shipped
+        application (its session manager calls \code{session/start} through
+        the token manager \code{vte}).
 \end{itemize}
 
 \section{Catalog, account and favorites}
@@ -144,13 +151,20 @@ and keep the historical optional-field style plus modern additions
         \code{favorite/create} / \code{favorite/delete} queries using
         \code{album\_ids}, \code{track\_ids}, \code{artist\_ids},
         \code{label\_ids} or \code{award\_ids}; \code{item\_type} accepts
-        singular or plural names. \code{get\_user\_favorites(type, limit,
-        offset)} and \code{get\_user\_favorite\_ids()} cover
+        singular or plural names. Both accept integer IDs (legacy overload)
+        and string IDs, needed for alphanumeric Qobuz album/label/award IDs.
+        \code{get\_user\_favorites(type, limit, offset)} and
+        \code{get\_user\_favorite\_ids()} cover
         \code{favorite/getUserFavorites} and
         \code{favorite/getUserFavoriteIds}. The id response has plural
         arrays; string album ids are preserved in
         \code{UserFavorites::album\_id\_strings} (numeric ones also in
         \code{album\_ids}).
+  \item Raw access: \code{get\_json(endpoint, params, strong\_auth)} matches
+        the official core's generic request layer and returns
+        \code{arc::json::Value} for endpoints/fields not modelled by typed
+        helpers (for example \code{album/get}, \code{track/get},
+        \code{playlist/get}, \code{label/page}, \code{award/page}).
 \end{itemize}
 
 \section{Media, lyrics and booklets}
@@ -276,14 +290,18 @@ token and app id; login/refresh failures map to typed errors.
 \end{enumerate}
 
 \section{Bounded HTTP transport}
-The service's protocol and CDN helpers use \code{kb::CurlHttpClient}
-(\code{api/curl\_http.cc}): HTTPS-only requests and redirects, maximum 5
-redirects, 10\,s connect timeout, 60\,s API / 300\,s CDN total timeout,
-32\,MiB API / 64\,MiB CDN response cap, optional CA bundle and a per-client
-shared DNS/TLS/connection cache. Header names/values are validated against
-control characters. The historical \code{arc::HttpClient} facade
-(\code{http\_client()}, \code{cdn\_client()}) remains for source
-compatibility with Streamer's raw extras and direct file helpers.
+The service's protocol, segment, cover, booklet and preview-download helpers
+use \code{kb::CurlHttpClient} (\code{api/curl\_http.cc}): HTTPS-only requests
+and redirects, maximum 5 redirects (6 for CDN/booklet), 10\,s connect
+timeout, 60\,s API / 300\,s CDN total timeout, 32\,MiB API / 64\,MiB CDN
+response cap, optional CA bundle, a per-client shared DNS/TLS/connection
+cache and cooperative cancellation that aborts an in-flight transfer.
+Header names/values are validated against control characters. The
+historical \code{arc::HttpClient} facade (\code{http\_client()},
+\code{cdn\_client()}) remains for source compatibility with Streamer's raw
+extras and direct file helpers; built-in download paths no longer use it.
+Booklet HTTP follows the official app's plain HTTPS GET with redirects and
+PDF magic validation.
 
 \chapter{Streaming, downloads and metadata}
 \label{chap:downloads}
@@ -334,9 +352,9 @@ For a full descriptor \code{download\_track()}:
   \item writes init + decrypted segments in order to
         \code{.../\{album\_id\}/\{track\_id\}.\{requested\_format\}.m4a} via a
         temporary \code{.part} file and renames atomically on success;
-  \item cancellation stops work and removes the temporary file; missing
-        final files are complete modern downloads and are reused on repeat
-        calls;
+  \item cancellation aborts in-flight segment requests through the transport
+        progress callback, stops further work and removes the temporary file;
+        complete final files are reused on repeat calls;
   \item metadata embedding (if enabled) runs after the audio file is final.
 \end{enumerate}
 Modern full downloads are fragmented MP4 (FLAC-in-MP4 or MP3-in-MP4); the
@@ -345,10 +363,12 @@ players that support MP4 metadata.
 
 \section{Preview download}
 For a preview descriptor, the direct URL is fetched into \code{path.part}
-with Range resume. A request starting from an existing partial file treats
-HTTP 416 as ``already complete'' and renames it; otherwise the downloader
-retries transient network failures. Preview-only tracks are rejected by
-default unless \code{DownloadOptions::allow\_preview=true}.
+through the bounded HTTPS-only transport with Range resume. A request
+starting from an existing partial file treats HTTP 416 as ``already
+complete'' and renames it; if the server ignores Range (HTTP 200) the partial
+file is rewritten, and transient network failures are retried. Cancellation
+aborts the transfer. Preview-only tracks are rejected by default unless
+\code{DownloadOptions::allow\_preview=true}.
 
 \section{Album, playlist and artist orchestration}
 \begin{itemize}[leftmargin=1.5em]
@@ -411,12 +431,21 @@ ctest --test-dir /tmp/qobuzapi-build --output-on-failure
 \end{verbatim}
 Other consumers can include \code{src\_QobuzApi} directly with
 \code{add\_subdirectory()}; define \code{CURL::libcurl} beforehand when not
-using CMake's \code{find\_package(CURL)}.
+using CMake's \code{find\_package(CURL)}. If the consumer already adds its
+own \code{src\_ArchiveEngine}, configure it with \code{ARC\_BUILD\_NET=ON},
+\code{ARC\_BUILD\_TAG=ON} and \code{ARC\_BUILD\_JSON=ON} (ArchiveEngine is
+first-inclusion-wins) or add \code{src\_QobuzApi} first; the QobuzApi CMake
+checks the required targets.
 
 \section{Offline tests}
-\code{test\_QobuzApi} builds and runs 11 CTest tests:
+\code{test\_QobuzApi} builds and runs 12 CTest tests:
 \begin{itemize}[leftmargin=1.5em]
   \item library build and self-contained public-header compilation;
+  \item protocol client flows with a fake transport (request signatures and
+        headers, login/refresh, session start including token refresh,
+        file/url descriptors and session retry, lyrics/booklets, model
+        coercion and security validation), ported from the QobuzAndroid
+        reference tests;
   \item modern request signing vectors (GET, POST form, duplicate query,
         path percent decoding, percent encoding, HTTPS URL validation);
   \item performers/composer parsing;
@@ -465,8 +494,10 @@ Validation on 2027-01-01 with a Qobuz Studio account:
         16-bit FLAC, 24-bit 44.1/88.2\,kHz FLAC and a classical album),
         with concurrent album download (4 tracks) and metadata verification
         using \code{ffprobe} and decode checks (\code{ffmpeg -f null -});
-  \item failed credential/signature paths and stale-secret healing are
-        covered by the offline auth tests and a manual wrong-secret probe.
+  \item explicit credential refresh/state is covered by offline auth tests
+        and stale-secret healing was verified with a manual wrong-secret
+        probe (the automatic signature-rejection path is not network-mocked
+        offline).
 \end{itemize}
 Real credentials remain the user's responsibility; the repository and build
 outputs contain no credentials.
@@ -518,11 +549,18 @@ methods loading \code{kobuzapi}:
   \item \code{create(appId, appSecret, caBundlePath, envPath)} returns a
         \code{long} handle (0 on failure); empty app credentials load
         \code{envPath} or fall back to the official values;
+        \code{createWithDevice(..., deviceModel, deviceOsVersion,
+        deviceManufacturerId, userAgentPrefix)} additionally supplies the
+        official device headers/User-Agent prefix;
   \item \code{destroy(handle)}; \code{version()}; \code{getLastError()}
         (thread-local error message);
   \item \code{login(email, password)} returns the OAuth access token (or
         null); \code{loginWithToken(userId, token)} returns the country code;
         \code{refreshTokens(handle)} returns a new access token;
+        \code{getTokens(handle)} returns \code{\{tokenType, accessToken,
+        refreshToken, expiresInSeconds-or-empty\}} or null;
+        \code{setTokens(handle, tokenType, accessToken, refreshToken,
+        expiresInSeconds)} restores a persisted pair without a network call;
         \code{setAuthToken(handle, token)}; \code{isAuthenticated(handle)};
   \item \code{apiGet(handle, endpoint, keys, values)} performs a signed GET
         and returns raw JSON; \code{getTrackFileUrl(handle, trackId,
@@ -571,15 +609,18 @@ armeabi-v7a and x86_64 on 2027-01-01.
 \begin{itemize}[leftmargin=1.5em]
   \item Full modern downloads are fragmented MP4 (\code{.m4a}) because the
         current \code{file/url} endpoint serves encrypted DASH MP4 for every
-        quality, including FLAC-in-MP4 and MP3-in-MP4. The native MP4 writer
-        preserves audio bytes and adds standard/free-form tags.
+        quality, including FLAC-in-MP4 and MP3-in-MP4. The shipped app plays
+        that container directly; the native MP4 writer preserves audio bytes
+        and adds standard/free-form tags. Remuxing to native FLAC/MP3 is an
+        application policy decision, not part of the official protocol flow.
   \item Preview-only tracks are not silently substituted for full downloads;
         pass \code{allow\_preview=true} explicitly when a preview is wanted.
   \item Segment progress reports bytes with \code{total=0} until completion
         (DASH segments do not expose a whole-track Content-Length before
         fetching); the final callback reports \code{total=total}.
   \item Token persistence beyond the in-memory client is the host's job
-        (\code{tokens()}/\code{set\_tokens()}); the legacy
+        (\code{tokens()}/\code{set\_tokens()}; Android JNI exposes
+        \code{getTokens}/\code{setTokens}). The legacy
         \code{login\_with\_token()} path only has an access token, so hosts
         that need long-term offline refresh should persist
         \code{OAuthTokens}.
@@ -591,6 +632,11 @@ armeabi-v7a and x86_64 on 2027-01-01.
         analysis of \code{com.qobuz.music} 10.4.0.0; live validation on
         2027-01-01 confirmed login/refresh/session, catalog, lyrics, booklet
         download, DASH decryption and MP4 tagging with real tracks.
+  \item The 2027-01-01 alignment pass followed the decompiled app evidence:
+        \code{session/start} is wrapped in the token-refresh path because
+        \code{defpackage.aue} invokes it through \code{vte}; device headers,
+        User-Agent composition, string favorite IDs, raw generic GETs and
+        bounded HTTPS-only preview/cancel behavior follow the same evidence.
 \end{itemize}
 
 \end{document}
