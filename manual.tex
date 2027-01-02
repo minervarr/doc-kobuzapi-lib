@@ -33,10 +33,8 @@
 \code{QobuzApi} is a portable C++17 library (namespace \code{kb}, CMake
 target \code{kobuzapi\_core}) that implements the Qobuz API protocol used by
 the official Qobuz Android application version 10.4.0.0 (versionCode
-26122209). It is the modernization of the older \code{kb::QobuzApiService}
-library: the public surface used by Streamer and the Android JNI example is
-preserved, while authentication, request signing, session handling, media
-descriptors, DASH downloads and metadata tagging now follow the current
+26122209). It provides authentication, signing, sessions, media descriptors,
+DASH downloads, lyrics, booklets and metadata tagging for the current
 application generation.
 
 \section{Repositories}
@@ -48,8 +46,8 @@ Folder & Contents \\
 \code{src\_QobuzApi} & Essential library only: code, \code{CMakeLists.txt},
 \code{LICENSE} and \code{ESSENCE.tex}. The repository root is the library.
 Bundles \code{third\_party/src\_ArchiveEngine} (\code{arc\_util},
-\code{arc\_net}, \code{arc\_tag}, \code{arc\_json}). \\
-\code{test\_QobuzApi} & Offline tests (12 CTest targets/tests), the developer
+\code{arc\_tag}, \code{arc\_json}). \\
+\code{test\_QobuzApi} & Offline tests (11 CTest targets/tests), the developer
 live-validation tool, build scripts and the runnable Android JNI example
 \code{android\_example/}. \\
 \code{doc\_QobuzApi} & This single \LaTeX{} manual (documentation is
@@ -61,14 +59,13 @@ live-validation tool, build scripts and the runnable Android JNI example
 \begin{itemize}[leftmargin=1.5em]
   \item \code{core/}: errors and \code{Result<T>}, typed API models,
         JSON model conversion, official credentials and \code{.env}
-        helpers, modern request signing. \code{core/proto/} holds the
-        internal portable protocol module (client, JSON DOM, crypto,
-        signing, models, streaming/DASH helpers) ported from the
-        QobuzAndroid core; its headers are private to the library.
+        helpers. \code{core/proto/} holds the internal portable protocol
+        module (client, JSON DOM, crypto, signing, models, streaming/DASH
+        helpers) ported from the QobuzAndroid core; its headers are private
+        to the library.
   \item \code{api/}: bounded libcurl transport
         (\code{curl\_http.hh/.cc}), adapter to the internal protocol
-        transport, compatibility request helpers (\code{requests.hh/.cc})
-        and the public \code{QobuzApiService}.
+        transport and the public \code{QobuzApiService}.
   \item \code{metadata/}: metadata extractor, performers parser, tag
         embedder dispatcher, native MP4/M4A tagger and metadata field
         configuration.
@@ -99,10 +96,9 @@ auto svc = built.take();
 \end{verbatim}
 \code{with\_credentials()} fills empty credential fields with the official
 values. \code{create()} additionally reads \code{cfg.env\_path} when present.
-No web-player scraping is performed. A stale configured secret is healed to
-the official pair on a signature rejection and reported to the configured
-\code{set\_credentials\_listener} callback (and persisted to
-\code{env\_path} when set).
+A stale configured secret is healed to the official pair on a signature
+rejection and reported to the configured \code{set\_credentials\_listener}
+callback (and persisted to \code{env\_path} when set).
 
 \section{Authentication and token state}
 \begin{itemize}[leftmargin=1.5em]
@@ -118,10 +114,10 @@ the official pair on a signature rejection and reported to the configured
         \code{QOBUZ\_USER\_ID/QOBUZ\_USER\_AUTH\_TOKEN} or
         \code{QOBUZ\_EMAIL/QOBUZ\_USERNAME + QOBUZ\_PASSWORD}.
   \item \code{tokens()}, \code{set\_tokens(OAuthTokens)},
-        \code{refresh\_tokens()}, \code{get\_user()}, \code{set\_auth\_token()},
+        \code{refresh\_tokens()}, \code{get\_user()},
         \code{require\_auth\_token()} and \code{is\_authenticated()} expose
-        modern token/session state. Access tokens are refreshed reactively
-        on expiry/user-auth errors when a refresh token is available.
+        token/session state. Access tokens are refreshed reactively on
+        expiry/user-auth errors when a refresh token is available.
   \item \code{start\_session()}, \code{clear\_session()} and automatic
         session acquisition are internal to \code{file/url} and also exposed
         for diagnostics. \code{session/start} runs inside the same reactive
@@ -132,9 +128,8 @@ the official pair on a signature rejection and reported to the configured
 
 \section{Catalog, account and favorites}
 All methods return \code{Result<T>}; models live in \code{core/models.hh}
-and keep the historical optional-field style plus modern additions
-(\code{description}, \code{goodies}, track availability/date fields,
-\code{User} country/language/login fields, extended \code{FileUrl}).
+with optional fields for \code{description}, \code{goodies}, track
+availability/date fields and \code{User} country/language/login fields.
 \begin{itemize}[leftmargin=1.5em]
   \item Search: \code{search\_catalog()} (current \code{catalog/search}
         endpoint), \code{search\_albums()}, \code{search\_artists()},
@@ -151,8 +146,8 @@ and keep the historical optional-field style plus modern additions
         \code{favorite/create} / \code{favorite/delete} queries using
         \code{album\_ids}, \code{track\_ids}, \code{artist\_ids},
         \code{label\_ids} or \code{award\_ids}; \code{item\_type} accepts
-        singular or plural names. Both accept integer IDs (legacy overload)
-        and string IDs, needed for alphanumeric Qobuz album/label/award IDs.
+        singular or plural names. Both accept integer and string IDs, the
+        latter needed for alphanumeric Qobuz album/label/award IDs.
         \code{get\_user\_favorites(type, limit, offset)} and
         \code{get\_user\_favorite\_ids()} cover
         \code{favorite/getUserFavorites} and
@@ -175,11 +170,6 @@ and keep the historical optional-field style plus modern additions
         descriptors include the decrypted AES media key, codec/MIME,
         sample rate/bit depth/channels, segment count and URL template.
         \code{get\_full\_media\_file()} narrows to full descriptors.
-  \item \code{get\_track\_file\_url(track\_id, format\_id)} keeps the old
-        return type: preview responses fill \code{url}; full descriptors
-        fill the extended \code{FileUrl} fields
-        (\code{file\_type=full}, \code{url\_template},
-        \code{segments\_count}, \code{secret\_key\_hex}, \code{blob}, ...).
   \item \code{get\_lyrics\_url(track\_id, language)} calls signed
         \code{track/lyricsUrl}. \code{fetch\_lyrics(track\_id, language,
         country, language)} also performs the plain GET of the returned
@@ -194,8 +184,7 @@ and keep the historical optional-field style plus modern additions
 \end{itemize}
 
 \section{Downloads}
-See Chapter~\ref{chap:downloads}. Public functions keep the historic
-signatures:
+See Chapter~\ref{chap:downloads}. Public functions:
 \begin{itemize}[leftmargin=1.5em]
   \item \code{download\_track(service, track\_id, format\_id, output\_dir, options)}
   \item \code{download\_album(service, album\_id, format\_id, output\_dir, options)}
@@ -208,14 +197,14 @@ cancellation via \code{const std::atomic<bool>*}, progress callback, and
 whether preview-only tracks may download a preview (default false).
 
 \section{Errors}
-\code{core/errors.hh} defines \code{ErrorCode} values used by Streamer and
-callers: \code{Authentication}, \code{Http}, \code{Io},
+\code{core/errors.hh} defines \code{ErrorCode} values for callers:
+\code{Authentication}, \code{Http}, \code{Io},
 \code{ApiErrorResponse}, \code{ApiResponseParse}, \code{Initialization},
 \code{Credentials}, \code{Download}, \code{Metadata},
 \code{ResourceNotFound}, \code{RateLimit}, \code{InvalidParameter},
 \code{UnexpectedApiResponse}, \code{Canceled}, plus \code{Crypto} and
 \code{UnsupportedMedia}. HTTP 401/403 and API auth failures carry
-\code{api\_code=401/403} so existing account-failover logic keeps working.
+\code{api\_code=401/403} for callers that classify auth failures.
 Transport failures set \code{retryable\_network=true} for transient curl
 errors.
 
@@ -296,17 +285,15 @@ and redirects, maximum 5 redirects (6 for CDN/booklet), 10\,s connect
 timeout, 60\,s API / 300\,s CDN total timeout, 32\,MiB API / 64\,MiB CDN
 response cap, optional CA bundle, a per-client shared DNS/TLS/connection
 cache and cooperative cancellation that aborts an in-flight transfer.
-Header names/values are validated against control characters. The
-historical \code{arc::HttpClient} facade (\code{http\_client()},
-\code{cdn\_client()}) remains for source compatibility with Streamer's raw
-extras and direct file helpers; built-in download paths no longer use it.
-Booklet HTTP follows the official app's plain HTTPS GET with redirects and
-PDF magic validation.
+Header names/values are validated against control characters. All API,
+CDN, segment, cover, booklet and preview paths use this transport; there is
+no secondary unbounded HTTP client. Booklet HTTP follows the official app's
+plain HTTPS GET with redirects and PDF magic validation.
 
 \chapter{Streaming, downloads and metadata}
 \label{chap:downloads}
 
-\section{Modern file/url descriptors}
+\section{file/url descriptors}
 \code{file/url} returns \code{file\_type}: \code{full}, \code{preview} or an
 unknown type.
 \begin{itemize}[leftmargin=1.5em]
@@ -432,13 +419,12 @@ ctest --test-dir /tmp/qobuzapi-build --output-on-failure
 Other consumers can include \code{src\_QobuzApi} directly with
 \code{add\_subdirectory()}; define \code{CURL::libcurl} beforehand when not
 using CMake's \code{find\_package(CURL)}. If the consumer already adds its
-own \code{src\_ArchiveEngine}, configure it with \code{ARC\_BUILD\_NET=ON},
-\code{ARC\_BUILD\_TAG=ON} and \code{ARC\_BUILD\_JSON=ON} (ArchiveEngine is
-first-inclusion-wins) or add \code{src\_QobuzApi} first; the QobuzApi CMake
-checks the required targets.
+own \code{src\_ArchiveEngine}, configure it with \code{ARC\_BUILD\_TAG=ON}
+and \code{ARC\_BUILD\_JSON=ON} (ArchiveEngine is first-inclusion-wins) or add
+\code{src\_QobuzApi} first; the QobuzApi CMake checks the required targets.
 
 \section{Offline tests}
-\code{test\_QobuzApi} builds and runs 12 CTest tests:
+\code{test\_QobuzApi} builds and runs 11 CTest tests:
 \begin{itemize}[leftmargin=1.5em]
   \item library build and self-contained public-header compilation;
   \item protocol client flows with a fake transport (request signatures and
@@ -446,13 +432,11 @@ checks the required targets.
         file/url descriptors and session retry, lyrics/booklets, model
         coercion and security validation), ported from the QobuzAndroid
         reference tests;
-  \item modern request signing vectors (GET, POST form, duplicate query,
-        path percent decoding, percent encoding, HTTPS URL validation);
   \item performers/composer parsing;
   \item errors and metadata configuration;
   \item JSON model parsing (flexible names/ids, Album description/goodies,
-        modern Track/User/FileUrl fields, UserFavorites ids vs object
-        responses, full media segment URL);
+        Track/User fields, UserFavorites ids vs object responses, full media
+        segment URL);
   \item \code{.env} credentials parsing/saving and official constants;
   \item protocol crypto (MD5, SHA-256, HMAC-SHA256, HKDF RFC 5869, Base64URL,
         hex, AES-CBC/CTR known vectors and rejection paths);
@@ -513,11 +497,11 @@ application's Android repository; never add platform glue to
 \section{Prerequisites}
 Android SDK (compileSdk 36), NDK 30.0.16248370 (or the project's installed
 NDK), CMake 3.22.1, Gradle 9.5.0, and AGP 9.2.0 (cached/available).
-\code{src\_ArchiveEngine}'s \code{arc\_net} has no system curl; Android
-cross-compiles static curl and mbedTLS via the recipe
-\code{ArcAndroidCurl.cmake} (copied from
-\code{ArchiveEngine/test\_ArchiveEngine/android\_example/cmake/}). Include it
-\emph{before} adding \code{src\_QobuzApi}.
+Android has no system curl/TLS; it cross-compiles static curl and mbedTLS
+through \code{ArcAndroidCurl.cmake} (copied from
+\code{ArchiveEngine/test\_ArchiveEngine/android\_example/cmake/}), which
+defines the \code{CURL::libcurl} target. Include it \emph{before} adding
+\code{src\_QobuzApi}.
 
 \section{Native CMakeLists.txt}
 \begin{verbatim}
@@ -561,16 +545,16 @@ methods loading \code{kobuzapi}:
         refreshToken, expiresInSeconds-or-empty\}} or null;
         \code{setTokens(handle, tokenType, accessToken, refreshToken,
         expiresInSeconds)} restores a persisted pair without a network call;
-        \code{setAuthToken(handle, token)}; \code{isAuthenticated(handle)};
+        \code{isAuthenticated(handle)};
   \item \code{apiGet(handle, endpoint, keys, values)} performs a signed GET
-        and returns raw JSON; \code{getTrackFileUrl(handle, trackId,
-        formatId)} returns the current media descriptor JSON (full/preview,
-        template, segment count, media key hex, etc.);
+        through \code{QobuzApiService::get\_json} and returns raw JSON;
+        \code{getMediaFile(handle, trackId, formatId)} returns the current
+        media descriptor JSON (full/preview, template, segment count, media
+        key hex, etc.);
   \item blocking \code{downloadTrack}, \code{downloadAlbum},
         \code{downloadPlaylist}, \code{downloadArtist} return path(s) or
         null; \code{cancelDownloads} / \code{resetCancel} are thread-safe;
-        \code{getProgress} returns \code{\{trackId, downloaded, total\}};
-        \code{setRequestsPerMinute} sets the global API throttle.
+        \code{getProgress} returns \code{\{trackId, downloaded, total\}}.
 \end{itemize}
 The complete verbatim JNI bridge is
 \code{test\_QobuzApi/android\_example/kobuzapi\_jni.cpp}; it converts every
@@ -597,8 +581,7 @@ source /home/nerio/Android/Sdk/env.sh
 # -> kobuzapi/build/outputs/aar/kobuzapi-release.aar
 \end{verbatim}
 The library AAR is not APK-signed; a consuming application signs its own
-release APK with its configured keystore (for example Streamer's
-\code{keystore.properties}, kept outside version control). The first native
+release APK with its configured keystore, kept outside version control. The first native
 configure downloads and builds mbedTLS and curl per ABI; later builds are
 incremental. The release AAR was built successfully for arm64-v8a,
 armeabi-v7a and x86_64 on 2027-01-01.
@@ -620,14 +603,9 @@ armeabi-v7a and x86_64 on 2027-01-01.
         fetching); the final callback reports \code{total=total}.
   \item Token persistence beyond the in-memory client is the host's job
         (\code{tokens()}/\code{set\_tokens()}; Android JNI exposes
-        \code{getTokens}/\code{setTokens}). The legacy
-        \code{login\_with\_token()} path only has an access token, so hosts
-        that need long-term offline refresh should persist
-        \code{OAuthTokens}.
-  \item The compatibility \code{http\_client()} / \code{cdn\_client()}
-        facade still exposes \code{arc::HttpClient} for existing consumers;
-        built-in protocol, CDN, cover, booklet and segment paths use the
-        bounded \code{CurlHttpClient}.
+        \code{getTokens}/\code{setTokens}). \code{login\_with\_token()} only
+        receives an access token, so hosts that need long-term offline
+        refresh should persist \code{OAuthTokens}.
   \item Protocol evidence originates from the clean-room QobuzAndroid
         analysis of \code{com.qobuz.music} 10.4.0.0; live validation on
         2027-01-01 confirmed login/refresh/session, catalog, lyrics, booklet
